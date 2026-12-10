@@ -709,7 +709,7 @@ dialog:has([data-scanner]),dialog:has([data-product-review]){width:min(520px,cal
 async function loadFirebaseClient() {
   const [
     {initializeApp},
-    {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut},
+    {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,sendPasswordResetEmail,signOut},
     {getFirestore,collection,doc,onSnapshot,runTransaction,getDocsFromServer}
   ] = await Promise.all([
     import('https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js'),
@@ -779,6 +779,7 @@ const database=getFirestore(app);
 const observe=(onUser,onError)=>onAuthStateChanged(auth,onUser,onError);
 const login=(email,password)=>signInWithEmailAndPassword(auth,email,password);
 const register=(email,password)=>createUserWithEmailAndPassword(auth,email,password);
+const resetPassword=email=>sendPasswordResetEmail(auth,email);
 const logout=()=>signOut(auth);
 const records=uid=>collection(database,'users',uid,'saarati');
 
@@ -816,7 +817,7 @@ async function save(uid,current,state,weightKey) {
   return {state,revision,docs};
 }
 
-  return {observe,login,register,logout,subscribe,save,reload};
+  return {observe,login,register,resetPassword,logout,subscribe,save,reload};
 }
 
 const fields = {
@@ -1033,6 +1034,7 @@ function cloudError(error){
   if(code==='auth/email-already-in-use')return 'هذا البريد مسجّل بالفعل. استخدم تسجيل الدخول.';
   if(code==='auth/weak-password')return 'اختر كلمة مرور تستوفي شروط مشروع Firebase.';
   if(code==='auth/invalid-email')return 'تحقق من صيغة البريد الإلكتروني.';
+  if(code==='auth/too-many-requests')return 'محاولات كثيرة. انتظر قليلًا وجرّب مرة ثانية.';
   if(code==='auth/operation-not-allowed')return 'فعّل Email/Password في Firebase Authentication.';
   if(code==='permission-denied')return 'تعذر الوصول إلى Firestore. تحقق من نشر قواعد الوصول المرفقة.';
   if(code==='unavailable'||code==='auth/network-request-failed')return 'الاتصال غير متاح. حاول مرة ثانية عند عودة الإنترنت.';
@@ -1065,7 +1067,7 @@ function cloudPanel(){
  if(cloud.status==='loading')return '<section class="panel"><h2>المزامنة</h2><p>جاري تحميل تسجيل الدخول…</p></section>';
  if(!cloud.client)return `<section class="panel"><h2>المزامنة</h2><p>تسجيل الدخول يحتاج إلى اتصال بالإنترنت.</p>${btn('إعادة المحاولة','cloud-connect')}</section>`;
  return `<section class="panel"><h2>الحساب</h2><p class="muted">سجّل الدخول لمزامنة سجلك ووزنك وأكلاتك بين الأجهزة.</p>${authForm('login')}
- <div class="actions">${btn('إنشاء حساب','cloud-signup')}</div></section>`;
+ <div class="actions">${btn('نسيت كلمة المرور؟','cloud-reset')}${btn('إنشاء حساب','cloud-signup')}</div></section>`;
 }
 function authForm(mode){
  const signup=mode==='signup';
@@ -5028,6 +5030,16 @@ const act={
  },
  'cloud-connect':()=>connectCloud(),
  'cloud-signup':()=>modal('إنشاء حساب',authForm('signup')),
+ 'cloud-reset':()=>{
+   const email=app.querySelector('[data-form="cloud-login"] input[name="email"]')?.value??'';
+   modal('استعادة كلمة المرور',`<form data-form="cloud-reset">
+     <label>بريد حسابك<input dir="ltr" type="email" name="email" autocomplete="email" required></label>
+     <button type="submit">إرسال رابط الاستعادة</button>
+   </form>`);
+   const field=content.querySelector('input[name="email"]');
+   field.value=email;
+   field.focus();
+ },
  'cloud-retry':()=>receiveUser(cloud.user),
  'cloud-logout':()=>{
    if(cloud.busy)throw Error('انتظر اكتمال الحفظ قبل تسجيل الخروج.');
@@ -5082,6 +5094,10 @@ const submit={
  'barcode-link':saveBarcodeLink,
  'cloud-login':f=>cloud.client.login(f.get('email').trim(),f.get('password')),
  'cloud-signup':f=>cloud.client.register(f.get('email').trim(),f.get('password')),
+ 'cloud-reset':async f=>{
+   try{await cloud.client.resetPassword(f.get('email').trim());}
+   catch(error){if(error.code!=='auth/user-not-found')throw error;}
+ },
 
  'day-schedule':f=>{
    const time=f.get('startTime');
@@ -5232,7 +5248,11 @@ document.addEventListener('submit',async event=>{
    }
    await submit[type](data,form,src);
    if(dialog.contains(form)&&dialog.open)dialog.close();
-   toast(type==='barcode-link'?'تم الربط. امسح الباركود لإضافة المنتج.':'تم الحفظ.');
+   const messages={
+     'barcode-link':'تم الربط. امسح الباركود لإضافة المنتج.',
+     'cloud-reset':'إذا كان البريد مسجّلًا، بيصلك رابط الاستعادة. شيّك صندوق الوارد والبريد المزعج.'
+   };
+   toast(messages[type]??'تم الحفظ.');
  }catch(error){toast(cloudError(error));}
  finally{delete form.dataset.busy;button.disabled=false;}
 });
